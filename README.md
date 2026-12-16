@@ -1,144 +1,66 @@
-# 关机（dsh-shutdown-scheduler）
+﻿# 电源与会话（dsh-shutdown-scheduler）
 
-给 DeepSeek Harness 加一个「关机」页，有**两个入口**，渲染的是同一套控件、同一份主机状态：
+给 DeepSeek Harness 的侧边栏加一个「关机」入口，点开后在主区域选择并安排 **关机、重启、注销登录**。设置菜单没有入口；选择器、倒计时和操作状态都只在这个侧边栏页面里。
 
-- **侧边栏快捷入口**：左侧栏「插件 / 插件市场 / 自动化任务」那一组里多一行「关机」（电源图标）。
-  点一下就在中栏打开完整关机页，倒计时期间不用再翻设置。侧边栏收起成 56px 图标栏时只显示图标。
-- **设置面板**：左下角设置按钮 → 左侧导航里也有「关机」。
+## 入口和注册
 
-## 侧边栏入口是怎么来的
-
-DSH 的侧边栏全局面板行由 `sidebar.panellist` 这个 list slot 提供，每行用 `id` 指向 `main`
-keyed slot 里同名的面板；两个注册都用同一个 id（`shutdown`）绑在一起，缺一个点上去就会抛错。
-本插件因此注册了三处：
-
-| 注册 | 作用 |
-| --- | --- |
-| `sidebar.panellist`（id `shutdown`、order 20） | 红色方框那一组里的一行「关机」 |
-| `main`（key `shutdown`） | 这一行打开的中栏页面，自带标题、说明与滚动容器 |
-| `settings.section`（id `shutdown`、order 90） | 设置面板里的关机页（原有入口，保留） |
+侧边栏行用 `sidebar.panellist`，id 为 `shutdown`，标签为「关机」（电源图标）；它打开 `main` 中 key 同为 `shutdown` 的页面。不再注册 `settings.section`。页面包含操作选择器：当前操作在操作按钮、倒计时提示、计划说明和操作状态里保持一致。
 
 ## 功能
 
-| 功能 | 行为 |
-| --- | --- |
-| **定时关机** | 选一个时刻（HH:MM）。到点后立即下达关机命令，**再经过 3 分钟延时**才真正关机。 |
-| **延时关机** | 快捷按钮 +30 分钟 / +1 小时 / +2 小时；到点后同样下达命令，再经过 3 分钟延时。 |
-| **立即关机** | 马上开始 3 分钟倒计时。 |
-| **任务结束后关机** | 开启后，当下一个任务运行结束、且没有其他任务在运行时，自动下达关机命令。 |
-| **取消关机** | 3 分钟倒计时期间随时可取消；定时未到点时可「取消定时」。 |
+三种操作共用同一套触发方式：**立即倒计时、延时（相对时间）、定时（一个时刻）以及下一个任务结束后**。未到触发时间可取消；倒计时期间可取消。切换操作仅在没有待执行计划时可用，否则需先取消。
 
-**时间到后自动执行关机，不会再弹任何确认框。**
+| 操作 | 立即/延时/定时 | 倒计时归属 | 取消方式 |
+| --- | --- | --- | --- |
+| 关机 | `shutdown /s /t N`（Windows），`shutdown -h +N`（Linux/macOS） | 操作系统 | `shutdown /a`（Windows）、`shutdown -c`（Linux）、`killall shutdown`（macOS） |
+| 重启 | `shutdown /r /t N`（Windows），`shutdown -r +N`（Linux/macOS） | 操作系统 | `shutdown /a`（Windows）、`shutdown -c`（Linux）、`killall shutdown`（macOS） |
+| 注销登录 | Windows `shutdown /l`；macOS `osascript -e 'tell application "loginwindow" to «event aevtrlgo»'`；Linux `loginctl terminate-user <当前用户>` | 插件进程 | 仅到点前可取消；到点后不再提供取消 |
 
-## 3 分钟延时是怎么实现的
-
-倒计时不是插件自己数的，而是交给操作系统：
-
-- Windows：`shutdown /s /t 180 /c "…"`，取消用 `shutdown /a`
-- Linux / macOS：`shutdown -h +3`，取消用 `shutdown -c`
-
-好处是即使 DSH 进程在倒计时期间退出或崩溃，系统仍然会按时关机；取消也仍然有效。
-页面底部会显示当前平台真实执行的命令，方便核对。
-
-## 任务结束后关机的细节
-
-- 必须**先有一个任务真正跑起来并结束**才会触发。刚打开开关时如果没有任何任务在跑，不会立刻关机，
-  界面会显示「已开启，尚未检测到运行中的任务」。
-- 倒计时期间如果又来了新任务，会**自动取消**这次关机（避免打断正在跑的任务）；等新任务结束后会重新计时。
-- 其他会话 / 子代理还在运行时不会触发，等全部空闲后才会。
+倒计时到点后都不再弹确认。关机、重启的倒计时由系统负责，DSH 退出不影响它；macOS 的 `shutdown` 通常需要 root 权限，插件不自动提权，权限不足会报告命令失败。注销的倒计时由插件维护，DSH 主机退出会取消它；到点执行注销时页面显示执行中并禁用编辑。任务结束后触发对三种操作同样可用：需要先看到任务运行再结束、且没有其他运行中的任务；触发倒计时期间再来新任务会取消此次任务结束触发。
 
 ## 安全演练
 
-两个入口里都有「安全演练」开关：打开后只记录将要执行的命令，**不会真的关机**。
-第一次配置定时关机时建议先打开它验证一遍。
+开启「安全演练」后，命令只记录不执行。切换此开关会先尝试取消待执行的计划；如果 OS 取消失败，会报告错误、保持演练开关原值并保留实际的待处理状态，不把界面说成安全。注销倒计时在插件内，切换演练开关只清除它，不调用外部命令。页面底部显示当前操作的真实命令；注销不显示取消命令。
 
-## 配置
-
-配置文件在 bundle 自带的 `cordis.patch.yml`，安装后也可以直接改 profile 的
-`cordis.patch.yml`（需要重启生效）：
+## 配置（`cordis.patch.yml`）
 
 ```yaml
 - insert:
     - id: dsh-shutdown-scheduler
       name: dsh-shutdown-scheduler
       config:
-        graceSeconds: 180      # 延时秒数，默认 180
-        dryRun: false          # 默认是否演练模式
-        startBinary: ''        # 关机命令的可执行文件，留空用平台默认 shutdown
-        cancelBinary: ''       # 取消命令的可执行文件，留空用平台默认 shutdown
-        startArgs: null        # 自定义 argv，null 用平台默认
+        graceSeconds: 180      # OS 关机/重启延时与注销倒计时共用，单位秒
+        dryRun: false
+        startBinary: ''        # 关机（start* 是为兼容既有配置保留的名字）
+        cancelBinary: ''       # 关机/重启的取消命令；空用 shutdown
+        startArgs: null
         cancelArgs: null
-        comment: 'DeepSeek Harness scheduled shutdown. Run "shutdown /a" to cancel.'
+        restartBinary: ''
+        restartArgs: null
+        logoutBinary: ''
+        logoutArgs: null
+        comment: 'DeepSeek Harness scheduled shutdown or restart. Run "shutdown /a" to cancel.'
 ```
+
+`*Args: null` 用平台默认，`*Binary: ''` 用默认可执行文件。为非 Windows 平台自定义注销时，`logoutArgs` 直接是传给可执行文件的 argv（不经 shell）；如需提权或自定义命令，请同时设置 `logoutBinary`/`logoutArgs`。macOS/Linux 的系统关机命令通常需要相应特权，插件不自动提权；macOS 的 `shutdown` 通常需 root，`killall shutdown` 也受权限限制。Linux 的 `loginctl` 依赖 systemd-logind，可能需要 polkit 授权（非交互环境可能失败）；未登录账户或非 systemd 环境需用覆盖项。
 
 ## HTTP 接口
 
-两个入口都通过一条同源、带 CSRF 防护的路由与主机通信，也可以自己调：
+仍只有 POST 的 `/dsh-shutdown/api`：拒绝 `Sec-Fetch-Site: cross-site`，Origin 的 host:port 必须与 Host 一致（缺 Origin 的非浏览器客户端仍可用）。请求 `{method, payload}`，响应 `{ok, value|error}`。`arm`、`schedule` 可附带 `action`，否则使用当前选择；`setAction` 接受 `{action}`。动作校验同时覆盖初始状态，计划到点时也按当前操作执行。主机侧把会下发、取消或重排命令的请求与定时器、任务事件串行化，避免并发重复下发；执行注销命令期间拒绝取消或替换。取消失败保留原计划并拒绝重排或替换。请求处理不调用原型链方法。
 
 ```js
 fetch('/dsh-shutdown/api', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ method: 'state', payload: null }),
+  body: JSON.stringify({ method: 'setAction', payload: { action: 'restart' } }),
 })
 ```
 
-方法：`state`、`arm`、`schedule`（`{at:'HH:MM'}` 或 `{inSeconds:n}`）、`cancel`、
-`setTaskEnd`（`{enabled}`）、`setDryRun`（`{enabled}`）。
+## 测试与本地验证
 
-跨站请求、非 POST 请求、缺失 Host 头的请求都会被拒绝。
+`npm test` 运行 `node --test test/host.test.mjs test/client.test.mjs`（当前 22 项）：
 
-`state` 里除界面用到的字段外，还有几个诊断字段：`runningAgents`（主机当前看到几个在跑的任务）、
-`agentTransitions`（插件自加载以来观察到的 running / idle 次数）、`lastAgentEventAt`。
-任务结束后关机的整个触发链路就是 `agent/status` 事件，这三个字段用来确认这条链路是通的。
+- `test/host.test.mjs` 在 fake Cordis 上下文里挂载真实主机模块，通过路由模拟三个平台，并验证所有命令选择。**任何真实执行路径**均把 `startBinary`、`restartBinary`、`logoutBinary`、`cancelBinary` 覆盖为 Node 可执行文件；测试仅运行 `node -e "...process.exit(...)"` 替身，从不调用 `shutdown`、`osascript` 或 `loginctl`。验证取消失败、注销延时到点、执行中拒绝取消/替换、并发请求串行、定时与任务结束切换以及演练模式。
+- `test/client.test.mjs` 用 VM 中调用真实 `client.js` 模块工厂的 React 结构冒烟脚本，检查只注册 `main` 与 `sidebar.panellist`、三种操作的文案、禁用状态、本地化键与占位符，以及点击控件发出的请求载荷。这个 fake React 不执行 effect、不触发重渲染，也不替代真实浏览器主题/布局目视验收。
 
-## 生效时机
-
-本插件是 profile 里的 git 依赖（`github:Remiiil1a/dsh-shutdown-scheduler`），运行时读的是
-`profiles/<name>/node_modules/` 下的那份**拷贝**，不是源码工作区。所以：
-
-- **装上新版本**：升级这个依赖（重新按该仓库安装一次），`node_modules` 里的拷贝才会更新。
-- **浏览器侧**（侧边栏行 + 两个页面）：客户端模块由宿主按文件内容提供，装好后**刷新页面**即可看到新行。
-- **主机侧**（命令与状态机，本次未改）：`index.js` 的改动需要**重启 DSH** 才换到新模块。
-
-## 验证状态
-
-| 项目 | 结果 |
-| --- | --- |
-| `index.js` / `client.js` 语法与括号平衡 | 通过（`node --check` + 括号扫描） |
-| 主机侧行为（26 项，独立测试脚本） | 全部通过（本次改动未触及主机侧，回归仍全绿） |
-| 其中：真实子进程执行 + 真实取消失败上报 | 通过（用 `node -e process.exit(N)` 替身，未触发真实关机） |
-| 浏览器侧渲染：设置页（11 种主机状态，mini-React 冒烟脚本） | 全部通过 |
-| 浏览器侧渲染：侧边栏快捷页（4 种状态 + 标题/说明） | 全部通过 |
-| 侧边栏行图标（16 / 18px 两个尺寸） | 通过（svg 尺寸跟随入参，两段路径） |
-| 两个语言字典 | 各 50 个键完全对齐 |
-| 三处注册的 id / key 绑定 | 通过（`sidebar.panellist.id` = `main.key` = `shutdown`、order 20、label「关机」） |
-| 运行中的 Harness 里实时注册 `settings.section` | 通过（`id=shutdown`、`order=90`、`active=true`；加行前的旧版本） |
-| 运行中的 Harness 里出现新的「关机」侧边栏行 | **待装新版本后人工确认**（见「生效时机」；本次只改工作区，未动已安装拷贝） |
-| 运行中的 Harness 里真实 HTTP 往返 | 通过（`arm` → 3:00 倒计时 → `cancel` → 空闲；`schedule(4s)` → 到点自动转为倒计时） |
-| 主机侧新模块重启后加载 | 通过（`runningAgents`、`agentTransitions` 已可读到） |
-| `agent/status` 在真实主机里收到事件 | 通过（重启后实测 `agentTransitions.running` 随真实任务启动递增） |
-| 端到端真实关机 | 通过（用户实测：命令下达后系统按时关机，重启后插件随 profile 自动恢复） |
-| 重启后的状态卫生 | 通过（`phase=idle`、`taskEndEnabled=false`、`dryRun=false`，无遗留倒计时；`settings.section` 仍为 `active=true`） |
-
-一次真实关机的完整链条已经走过：`shutdown /s /t 180` 下达 → 延时结束系统关机 → 重启后插件随
-profile 自动加载，状态归零，没有遗留倒计时，也不会出现「一开机又自己关机」。
-
-唯一没有在无人值守条件下验证的，是「3 分钟窗口内用界面按钮取消真实关机」——取消命令本身
-（`shutdown /a`）的成功与失败分支都有测试覆盖，但真实倒计时里的那次点击没有单独记录。
-
-## 其余文件
-
-- `index.js` — 主机侧：命令、状态机、路由、`agent/status` 监听
-- `client.js` — 浏览器侧：`sidebar.panellist` 行 + `main` 快捷页 + `settings.section` 页，三者共用同一套控件
-- `cordis.patch.yml` — 插入的插件行与默认配置
-- `locale/zh.json`、`locale/en.json` — 插件管理器里的标题与描述
-
-测试脚本不在包内，放在工作区的 `../_scratch/`：
-`host-behaviour.mjs`（主机侧 26 项）、`render-smoke.mjs`（三处注册的浏览器侧渲染）、`balance.mjs`（括号平衡）。
-
-## 平台
-
-Windows 是主要目标平台并已按 `/s /t /c` 与 `/a` 实现。Linux / macOS 用 `shutdown` 的
-POSIX 形式做尽力而为的处理；如果目标系统上需要 root 或 systemd 变体，请用
-`startBinary` / `startArgs` / `cancelBinary` / `cancelArgs` 覆盖。
+测试全部在插件自己的 `test/` 下，不依赖工作区外的脚本。验证仅覆盖替身和结构渲染；本机没有安装新的构建产物，也没有安装到 profile，不会影响正在运行的 DSH 或触发真实关机/重启/注销。需要在真实页面使用时，把更新后的插件重新安装到 profile 并重启 DSH 主机；浏览器端刷新页面。安装与运行所涉及的 profile 文件不属于本次改动范围。

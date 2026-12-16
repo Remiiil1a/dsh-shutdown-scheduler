@@ -6,17 +6,25 @@
     - id: dsh-shutdown-scheduler
       name: dsh-shutdown-scheduler
       config:
-        # Seconds between issuing the shutdown command and the shutdown itself.
-        # The window is the cancellation window the Settings page counts down.
+        # Grace window in seconds: the OS shutdown/restart timer and the
+        # plugin-owned logout countdown.
         graceSeconds: 180
         # Start in simulation mode: commands are recorded, never executed.
         dryRun: false
-        # Executable overrides; empty uses the platform `shutdown`.
+        # Shutdown executable override; empty uses the platform `shutdown`.
         startBinary: ''
+        # Abort executable for shutdown and restart; empty uses `shutdown`
+        # (Windows/Linux) or `killall` (macOS).
         cancelBinary: ''
-        # argv overrides; null uses the platform defaults
-        # (win32: ["/s","/t","<grace>","/c",comment] and ["/a"]).
+        # argv overrides; null uses platform defaults.
         startArgs: null
         cancelArgs: null
-        # Windows `/c` notice shown by the OS while the shutdown is pending.
-        comment: 'DeepSeek Harness scheduled shutdown. Run "shutdown /a" to cancel.'
+        # Restart overrides; empty/null uses the restart defaults.
+        restartBinary: ''
+        restartArgs: null
+        # Logout overrides. Empty/null uses shutdown /l (Windows),
+        # osascript (macOS), or loginctl terminate-user (Linux).
+        logoutBinary: ''
+        logoutArgs: null
+        # Windows /c notice for a pending shutdown or restart.
+        comment: 'DeepSeek Harness scheduled shutdown or restart. Run "shutdown /a" to cancel.'

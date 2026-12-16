@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Shutdown",
-    "description": "Adds a Shutdown shortcut to the sidebar and a Shutdown page to Settings: delayed shutdown with a cancellable countdown, a wall-clock schedule, and shutdown after the task ends."
+    "title": "Power & sessions",
+    "description": "One sidebar page for shutdown, restart, and logout: run on a countdown, after a delay, at a set time, or when the task ends, with a simulation option."
   }
 }

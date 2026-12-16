@@ -1,18 +1,10 @@
 /**
  * Client half of `dsh-shutdown-scheduler`.
  *
- * Registers the shutdown controls in two seats:
- *
- *  - `settings.section` — the page reached from the settings button at the
- *    bottom-left of the sidebar;
- *  - `sidebar.panellist` + `main` — a global panel row in the sidebar (beside
- *    Plugins and the automation list) that opens the same controls in the
- *    centre column, so the countdown is one click away without opening
- *    Settings.
- *
- * Both seats render the same control body: the live countdown with its cancel
- * button, an immediate (delayed) shutdown, a wall-clock schedule, the
- * shutdown-after-task-end switch, and a simulation switch.
+ * Registers one page in the sidebar's global panel list and the matching
+ * `main` panel. There is no settings.section entry. The page picks between
+ * shutdown, restart, and logout, then shows the live countdown, immediate and
+ * delayed starts, a wall-clock schedule, the task-end trigger, and simulation.
  *
  * The host half owns every command; this file only renders its state and
  * posts one JSON envelope to `/dsh-shutdown/api`.
@@ -28,113 +20,156 @@ window.__ModuleLoader__.load({
 		const API = '/dsh-shutdown/api'
 		/** Locale namespace owned by this plugin. */
 		const NS = 'dsh-shutdown-scheduler'
-		/** Settings section key. */
-		const SECTION_ID = 'shutdown'
 		/** Main-panel key; the sidebar row registers under the same id. */
 		const PANEL_ID = 'shutdown'
+		const ACTION_IDS = ['shutdown', 'restart', 'logout']
+
+		/** Select the locale key for one action. */
+		function actionKey(prefix, action) {
+			return prefix + action.charAt(0).toUpperCase() + action.slice(1)
+		}
+
+		/** Older host snapshots did not carry an action. */
+		function actionOf(state) {
+			return ACTION_IDS.includes(state.action) ? state.action : 'shutdown'
+		}
 
 		const ZH = {
-			nav: '关机',
-			pageIntro: '设定关机时刻、延时，或等任务结束后自动关机；倒计时期间可随时取消。',
-			loading: '正在读取关机状态…',
+			nav: '电源与会话',
+			sidebarLabel: '关机',
+			pageIntro: '选择关机、重启或注销登录，立即倒计时、延时或定时执行；倒计时结束前可取消。',
+			actionTitle: '执行操作',
+			actionDesc: '选定后，下面的立即、延时、定时和任务结束触发都作用于该操作。',
+			actionShutdown: '关机',
+			actionShutdownDesc: '给系统下达关机命令，经过延时后关闭计算机。',
+			actionRestart: '重启',
+			actionRestartDesc: '给系统下达重启命令，经过延时后重新启动计算机。',
+			actionLogout: '注销登录',
+			actionLogoutDesc: '结束当前用户的会话，不关闭计算机电源。',
+			bannerAction: '当前操作：{action}',
+			loading: '正在读取操作状态…',
 			unreachable: '无法连接 Harness 主机：{message}',
 			retry: '重试',
-			statusIdle: '当前没有计划中的关机。',
-			statusTitle: '关机状态',
-			statusScheduledClock: '已计划：{time}（{when}）',
-			statusScheduledDelay: '已计划：{when}',
-			statusCountdown: '关机倒计时',
-			countdownHint: '时间到后自动执行关机，无需确认。',
+			statusIdle: '当前没有计划中的操作。',
+			statusTitle: '操作状态',
+			statusScheduledClock: '已计划：{time}（{when}）执行{action}',
+			statusScheduledDelay: '{when}后执行{action}',
+			statusCountdown: '{action}倒计时',
+			statusExecuting: '正在执行{action}…',
+			countdownHint: '时间到后自动执行{action}，无需确认。',
+			logoutCountdownHint: '倒计时由本插件维护；到点后自动执行注销。若 Harness 主机退出，计时会取消。',
 			whenIn: '{duration}后',
 			whenToday: '今天',
 			whenTomorrow: '明天',
 			sourceManual: '手动触发',
 			sourceSchedule: '定时触发',
 			sourceTaskEnd: '任务结束触发',
-			lastEventArmed: '关机命令已下达',
-			lastEventScheduled: '定时关机已设定',
-			lastEventCancelled: '已取消关机',
-			lastEventRescheduled: '已重新设定定时关机',
-			lastEventExecuted: '延时结束，已执行关机',
-			lastEventExecutedDry: '延时结束（演练，未真正关机）',
-			lastEventArmFailed: '关机命令执行失败',
-			lastEventCancelFailed: '取消失败，系统仍在倒计时',
-			lastEventTaskStarted: '检测到新任务，已取消任务结束关机',
-			cancel: '取消关机',
+			lastEventArmedShutdown: '关机命令已下达',
+			lastEventArmedRestart: '重启命令已下达',
+			lastEventArmedLogout: '注销倒计时已开始，到点后执行注销',
+			lastEventScheduled: '已设定{action}',
+			lastEventCancelled: '已取消{action}',
+			lastEventRescheduled: '已重新设定{action}',
+			lastEventCancelFailed: '取消失败，原计划仍需处理',
+			lastEventActionChanged: '已切换操作；尚未安排新的执行',
+			lastEventExecuted: '已完成{action}',
+			lastEventExecutedDry: '演练已完成（未真正执行{action}）',
+			lastEventArmFailed: '{action}命令执行失败',
+			lastEventExecutionFailed: '{action}命令执行失败',
+			lastEventTaskStarted: '检测到新任务，已取消任务结束触发',
+			cancel: '取消{action}',
 			cancelSchedule: '取消定时',
-			armTitle: '立即关机',
-			armDesc: '立即下达关机命令，{grace}后自动执行，期间可随时取消。',
+			armTitle: '{action}',
+			armDesc: '已选择{action}：{grace}后自动执行，期间可随时取消。',
 			armButton: '开始倒计时',
-			delayTitle: '延时关机',
-			delayDesc: '设定一个相对时间，到点后下达关机命令，再经过{grace}的延时自动执行。',
+			delayTitle: '延时{action}',
+			delayDesc: '设定一个相对时间，到点后开始{action}，再经过{grace}的延时自动执行。',
 			delay30: '+30 分钟',
 			delay60: '+1 小时',
 			delay120: '+2 小时',
-			scheduleTitle: '定时关机',
-			scheduleDesc: '到达设定时间后下达关机命令，再经过{grace}的延时自动执行。',
+			scheduleTitle: '定时{action}',
+			scheduleDesc: '到达设定时间后开始{action}，再经过{grace}的延时自动执行。',
 			scheduleButton: '设定定时',
-			taskEndTitle: '任务结束后关机',
-			taskEndDesc: '开启后，当下一个任务运行结束、且没有其他任务在运行时，自动下达关机命令。',
+			taskEndTitle: '任务结束后{action}',
+			taskEndDesc: '开启后，当下一个任务运行结束、且没有其他任务在运行时，自动开始{action}。',
 			taskEndWaiting: '已开启，等待任务结束…',
-			taskEndRunning: '已开启，当前有 {count} 个任务运行中，等它们结束后关机。',
-			taskEndIdle: '已开启，尚未检测到运行中的任务；下一个任务结束时会自动关机。',
+			taskEndRunning: '已开启，当前有 {count} 个任务运行中，等它们结束后执行。',
+			taskEndIdle: '已开启，尚未检测到运行中的任务；下一个任务结束时会开始。',
 			dryRunTitle: '安全演练',
-			dryRunDesc: '开启后只记录将要执行的命令，不会真正关机。',
+			dryRunDesc: '开启后只记录将要执行的命令，不会真正执行{action}；切换时会先尝试取消待执行的计划，取消失败则保持原设置。',
 			commandTitle: '当前平台命令',
 			commandCancel: '取消命令',
+			commandUnavailable: '无（此操作由插件计时）',
 			lastError: '最后一次错误：{message}',
 			busy: '处理中…',
 		}
 
 		const EN = {
-			nav: 'Shutdown',
-			pageIntro: 'Pick a shutdown time, delay it, or let the machine shut down when the task ends. Cancel at any point during the countdown.',
-			loading: 'Reading shutdown status…',
+			nav: 'Power & sessions',
+			sidebarLabel: 'Shutdown',
+			pageIntro: 'Choose shut down, restart, or log out, then start a countdown, delay, or schedule. Cancel before the countdown ends.',
+			actionTitle: 'Action',
+			actionDesc: 'The immediate, delayed, scheduled, and task-end triggers below all use this action.',
+			actionShutdown: 'Shut down',
+			actionShutdownDesc: 'Ask the OS to power off the computer after the grace delay.',
+			actionRestart: 'Restart',
+			actionRestartDesc: 'Ask the OS to restart the computer after the grace delay.',
+			actionLogout: 'Log out',
+			actionLogoutDesc: 'End the current user session without shutting down the computer.',
+			bannerAction: 'Current action: {action}',
+			loading: 'Reading action status…',
 			unreachable: 'Cannot reach the Harness host: {message}',
 			retry: 'Retry',
-			statusIdle: 'No shutdown is scheduled.',
-			statusTitle: 'Shutdown status',
-			statusScheduledClock: 'Scheduled for {time} ({when})',
-			statusScheduledDelay: 'Scheduled: {when}',
-			statusCountdown: 'Shutdown countdown',
-			countdownHint: 'The machine powers off automatically when the countdown ends; nothing else is asked.',
+			statusIdle: 'No action is scheduled.',
+			statusTitle: 'Action status',
+			statusScheduledClock: '{action} scheduled for {time} ({when})',
+			statusScheduledDelay: '{action} {when}',
+			statusCountdown: '{action} countdown',
+			statusExecuting: 'Executing {action}…',
+			countdownHint: 'When it ends, {action} runs automatically without another confirmation.',
+			logoutCountdownHint: 'This plugin keeps the countdown; logout runs at the deadline. Leaving the Harness host cancels the timer.',
 			whenIn: 'in {duration}',
 			whenToday: 'today',
 			whenTomorrow: 'tomorrow',
 			sourceManual: 'started by hand',
 			sourceSchedule: 'scheduled time reached',
 			sourceTaskEnd: 'task finished',
-			lastEventArmed: 'Shutdown command issued',
-			lastEventScheduled: 'Scheduled shutdown set',
-			lastEventCancelled: 'Shutdown cancelled',
-			lastEventRescheduled: 'Scheduled shutdown replaced',
-			lastEventExecuted: 'Grace window elapsed; shutdown executed',
-			lastEventExecutedDry: 'Grace window elapsed (simulated)',
-			lastEventArmFailed: 'The shutdown command failed',
-			lastEventCancelFailed: 'Cancel failed — the system is still counting down',
-			lastEventTaskStarted: 'A new task started; task-end shutdown was cancelled',
-			cancel: 'Cancel shutdown',
+			lastEventArmedShutdown: 'Shutdown command issued',
+			lastEventArmedRestart: 'Restart command issued',
+			lastEventArmedLogout: 'Logout countdown started; logout runs when the plugin timer ends',
+			lastEventScheduled: '{action} set',
+			lastEventCancelled: '{action} cancelled',
+			lastEventRescheduled: '{action} replaced',
+			lastEventCancelFailed: 'Cancel failed; the original plan still needs attention',
+			lastEventActionChanged: 'Action changed; nothing has been scheduled yet',
+			lastEventExecuted: '{action} executed',
+			lastEventExecutedDry: 'Simulation complete (no real {action})',
+			lastEventArmFailed: 'The {action} command failed',
+			lastEventExecutionFailed: 'The {action} command failed',
+			lastEventTaskStarted: 'A new task started; the task-end trigger was cancelled',
+			cancel: 'Cancel {action}',
 			cancelSchedule: 'Cancel schedule',
-			armTitle: 'Shut down now',
-			armDesc: 'Issues the shutdown command at once; it runs after {grace} unless cancelled.',
+			armTitle: '{action} now',
+			armDesc: 'Start {action} with a {grace} countdown; cancel before the deadline.',
 			armButton: 'Start countdown',
-			delayTitle: 'Delay shutdown',
-			delayDesc: 'Pick a relative delay; at that point the command is issued and then runs after {grace}.',
+			delayTitle: 'Delay {action}',
+			delayDesc: 'Pick a relative delay; then {action} starts after the {grace} countdown.',
 			delay30: '+30 minutes',
 			delay60: '+1 hour',
 			delay120: '+2 hours',
-			scheduleTitle: 'Scheduled shutdown',
-			scheduleDesc: 'At the chosen time the shutdown command is issued, then runs after {grace}.',
+			scheduleTitle: 'Scheduled {action}',
+			scheduleDesc: 'At the chosen time, {action} starts after the {grace} countdown.',
 			scheduleButton: 'Set schedule',
-			taskEndTitle: 'Shut down when the task ends',
-			taskEndDesc: 'When on, the shutdown command is issued once the next task finishes and no other task is running.',
+			taskEndTitle: '{action} when the task ends',
+			taskEndDesc: 'When on, {action} starts once the next task finishes and no other task is running.',
 			taskEndWaiting: 'On — waiting for a task to finish…',
-			taskEndRunning: 'On — {count} task(s) running; the shutdown starts when they finish.',
-			taskEndIdle: 'On — no running task seen yet; the next finished task starts the shutdown.',
+			taskEndRunning: 'On — {count} task(s) running; it starts when they finish.',
+			taskEndIdle: 'On — no running task seen yet; it starts when the next task finishes.',
 			dryRunTitle: 'Simulation',
-			dryRunDesc: 'When on, commands are only recorded; the machine is never shut down.',
+			dryRunDesc: 'When on, only {action} commands are recorded and never run. Switching simulation first tries to clear a pending plan; if that fails, the switch stays unchanged.',
 			commandTitle: 'Command on this platform',
 			commandCancel: 'Cancel command',
+			commandUnavailable: 'None (this plugin owns the countdown)',
 			lastError: 'Last error: {message}',
 			busy: 'Working…',
 		}
@@ -154,6 +189,13 @@ window.__ModuleLoader__.load({
 			'.dshsd-title{color:var(--dsw-alias-label-primary);font-size:14px;line-height:20px}',
 			'.dshsd-desc{color:var(--dsw-alias-label-secondary);margin-top:4px;font-size:12px;line-height:18px;overflow-wrap:anywhere}',
 			'.dshsd-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}',
+			'.dshsd-choices{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}',
+			'.dshsd-choice{display:flex;flex-direction:column;align-items:flex-start;gap:4px;flex:1 1 150px;padding:10px 12px;text-align:left;border-radius:8px;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:inherit;cursor:pointer}',
+			'.dshsd-choice:hover:enabled{border-color:var(--dsw-alias-brand-primary)}',
+			'.dshsd-choice[aria-pressed="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}',
+			'.dshsd-choice:disabled{opacity:.5;cursor:default}',
+			'.dshsd-choice-label{font-size:13px;font-weight:600;line-height:18px}',
+			'.dshsd-choice-note{font-size:11px;line-height:16px;opacity:.85}',
 			'.dshsd-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 12px;border-radius:6px;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px;line-height:1;cursor:pointer}',
 			'.dshsd-btn:hover:enabled{background:var(--dsw-alias-bg-layer-1)}',
 			'.dshsd-btn:disabled{opacity:.5;cursor:default}',
@@ -227,7 +269,6 @@ window.__ModuleLoader__.load({
 		 * @returns the locale key, or undefined.
 		 */
 		const EVENT_KEYS = {
-			armed: 'lastEventArmed',
 			scheduled: 'lastEventScheduled',
 			cancelled: 'lastEventCancelled',
 			rescheduled: 'lastEventRescheduled',
@@ -235,7 +276,9 @@ window.__ModuleLoader__.load({
 			executed: 'lastEventExecuted',
 			'executed-dry-run': 'lastEventExecutedDry',
 			'arm-failed': 'lastEventArmFailed',
+			'execution-failed': 'lastEventExecutionFailed',
 			'task-started': 'lastEventTaskStarted',
+			'action-changed': 'lastEventActionChanged',
 		}
 
 		/** One labelled switch row. */
@@ -261,8 +304,8 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * Build the control body shared by the Settings page and the standalone
-		 * panel: one polling/action state machine, one element tree.
+		 * Build the control body for the only page: one polling/action state
+		 * machine and one element tree.
 		 * @param ctx - the client plugin context.
 		 * @param t - the locale-bound translate function.
 		 * @returns the React component that renders the rows.
@@ -340,48 +383,85 @@ window.__ModuleLoader__.load({
 				}
 
 				const counting = state.phase === 'countdown'
+				const executing = state.phase === 'executing'
+				const action = actionOf(state)
+				const actionLabel = t(actionKey('action', action))
+				const pending = counting || executing
+				const controlsDisabled = busy || executing
 				const remaining = counting ? Math.max(0, deadlineRef.current - Date.now()) : 0
 				const urgent = counting && remaining <= 60000
 				const grace = formatGrace(state.graceSeconds, zh)
+				const vocabulary = { action: actionLabel, grace }
+
+				// Action picker: cards use pressed buttons for a single choice, so
+				// they work without a custom arrow-key roving-focus implementation.
+				const choices = ACTION_IDS.map((id) => h('button', {
+					key: id,
+					type: 'button',
+					'aria-pressed': action === id ? 'true' : 'false',
+					'aria-label': t(actionKey('action', id)),
+					className: 'dshsd-choice',
+					// The host also allows a switch before a schedule or a countdown
+					// reaches its trigger. Disable during execution where it is refused.
+					disabled: controlsDisabled || state.phase !== 'idle',
+					onClick: () => { if (id !== action) void send('setAction', { action: id }) },
+				}, [
+					h('span', { className: 'dshsd-choice-label', key: 'label' }, t(actionKey('action', id))),
+					h('span', { className: 'dshsd-choice-note', key: 'note' }, t(actionKey('action', id) + 'Desc')),
+				]))
+				children.push(h('div', { className: 'dshsd-row', key: 'actions' }, [
+					h('div', { className: 'dshsd-col', key: 'text' }, [
+						h('div', { className: 'dshsd-title', key: 'title' }, t('actionTitle')),
+						h('div', { className: 'dshsd-desc', key: 'desc' }, t('actionDesc')),
+					]),
+				]))
+				children.push(h('div', { className: 'dshsd-choices', key: 'action-choice', role: 'group', 'aria-label': t('actionTitle') }, choices))
 
 				// Status banner.
 				let bannerBody
 				if (counting) {
 					bannerBody = [
 						h('div', { className: urgent ? 'dshsd-count dshsd-count-urgent' : 'dshsd-count', key: 'count' }, formatCountdown(remaining)),
-						h('div', { className: 'dshsd-banner-body', key: 'hint' }, t('countdownHint')),
-						h('div', { className: 'dshsd-muted', key: 'src' }, state.source === 'task-end'
+						h('div', { className: 'dshsd-banner-body', key: 'hint' }, action === 'logout' ? t('logoutCountdownHint') : t('countdownHint', vocabulary)),
+						...(action === 'logout' ? [] : [h('div', { className: 'dshsd-muted', key: 'src' }, state.source === 'task-end'
 							? t('sourceTaskEnd')
-							: state.source === 'schedule' ? t('sourceSchedule') : t('sourceManual')),
+							: state.source === 'schedule' ? t('sourceSchedule') : t('sourceManual'))]),
 					]
+				} else if (executing) {
+					bannerBody = [h('div', { className: 'dshsd-banner-body', key: 'body' }, t('statusExecuting', vocabulary))]
 				} else if (state.phase === 'scheduled') {
 					const when = state.scheduleSource === 'clock'
 						? dayLabel(state.scheduledAt, zh)
 						: formatDuration(state.scheduledInMs, zh)
 					bannerBody = [
 						h('div', { className: 'dshsd-banner-body', key: 'body' }, state.scheduleSource === 'clock'
-							? t('statusScheduledClock', { time: state.scheduleLabel, when })
-							: t('statusScheduledDelay', { when })),
+							? t('statusScheduledClock', { ...vocabulary, time: state.scheduleLabel, when })
+							: t('statusScheduledDelay', { ...vocabulary, when })),
 						h('div', { className: 'dshsd-muted', key: 'at' }, t('whenIn', { duration: formatDuration(state.scheduledInMs, zh) })),
 					]
 				} else {
-					bannerBody = [h('div', { className: 'dshsd-banner-body', key: 'body' }, t('statusIdle'))]
+					const idleCopy = action === 'logout' ? t('logoutCountdownHint') : t('statusIdle')
+					bannerBody = [h('div', { className: 'dshsd-banner-body', key: 'body' }, idleCopy)]
 				}
 				if (state.lastError !== null && state.lastError !== undefined) {
 					bannerBody.push(h('div', { className: 'dshsd-error', key: 'error' }, t('lastError', { message: state.lastError })))
 				}
 
 				const eventKey = EVENT_KEYS[state.lastEvent]
+				const armedKey = 'lastEventArmed' + action.charAt(0).toUpperCase() + action.slice(1)
+				const eventCopy = state.lastEvent === 'armed' ? t(armedKey, vocabulary)
+					: eventKey === undefined ? undefined : t(eventKey, vocabulary)
 				const statusRows = [
 					h('div', {
 						key: 'banner',
-						className: counting ? 'dshsd-banner dshsd-banner-warn' : 'dshsd-banner',
+						className: pending ? 'dshsd-banner dshsd-banner-warn' : 'dshsd-banner',
 					}, [
-						h('div', { className: 'dshsd-banner-title', key: 'title' }, counting ? t('statusCountdown') : t('statusTitle')),
+						h('div', { className: 'dshsd-banner-title', key: 'title' }, counting ? t('statusCountdown', vocabulary) : t('statusTitle')),
+						h('div', { className: 'dshsd-muted', key: 'action' }, t('bannerAction', { action: actionLabel })),
 						...bannerBody,
-						eventKey === undefined
+						eventCopy === undefined
 							? null
-							: h('div', { className: 'dshsd-muted', key: 'event' }, t(eventKey)),
+							: h('div', { className: 'dshsd-muted', key: 'event' }, eventCopy),
 					]),
 				]
 
@@ -394,23 +474,23 @@ window.__ModuleLoader__.load({
 						key: 'cancel',
 						type: 'button',
 						className: 'dshsd-btn dshsd-btn-danger',
-						disabled: busy,
+						disabled: controlsDisabled,
 						onClick: () => { void send('cancel') },
-					}, t('cancel')))
-				} else {
+					}, t('cancel', vocabulary)))
+				} else if (!executing) {
 					armActions.push(h('button', {
 						key: 'arm',
 						type: 'button',
 						className: 'dshsd-btn dshsd-btn-danger',
-						disabled: busy,
-						onClick: () => { void send('arm') },
+						disabled: controlsDisabled,
+						onClick: () => { void send('arm', { action }) },
 					}, t('armButton')))
 					if (state.phase === 'scheduled') {
 						armActions.push(h('button', {
 							key: 'cancel-schedule',
 							type: 'button',
 							className: 'dshsd-btn',
-							disabled: busy,
+							disabled: controlsDisabled,
 							onClick: () => { void send('cancel') },
 						}, t('cancelSchedule')))
 					}
@@ -418,8 +498,8 @@ window.__ModuleLoader__.load({
 
 				children.push(h('div', { className: 'dshsd-row', key: 'arm' }, [
 					h('div', { className: 'dshsd-col', key: 'text' }, [
-						h('div', { className: 'dshsd-title', key: 'title' }, t('armTitle')),
-						h('div', { className: 'dshsd-desc', key: 'desc' }, t('armDesc', { grace })),
+						h('div', { className: 'dshsd-title', key: 'title' }, t('armTitle', vocabulary)),
+						h('div', { className: 'dshsd-desc', key: 'desc' }, t('armDesc', vocabulary)),
 					]),
 					h('div', { className: 'dshsd-actions', key: 'actions' }, armActions),
 				]))
@@ -427,8 +507,8 @@ window.__ModuleLoader__.load({
 				// Wall-clock schedule row.
 				children.push(h('div', { className: 'dshsd-row', key: 'schedule' }, [
 					h('div', { className: 'dshsd-col', key: 'text' }, [
-						h('div', { className: 'dshsd-title', key: 'title' }, t('scheduleTitle')),
-						h('div', { className: 'dshsd-desc', key: 'desc' }, t('scheduleDesc', { grace })),
+						h('div', { className: 'dshsd-title', key: 'title' }, t('scheduleTitle', vocabulary)),
+						h('div', { className: 'dshsd-desc', key: 'desc' }, t('scheduleDesc', vocabulary)),
 					]),
 					h('div', { className: 'dshsd-actions', key: 'actions' }, [
 						h('input', {
@@ -436,16 +516,16 @@ window.__ModuleLoader__.load({
 							type: 'time',
 							className: 'dshsd-time',
 							value: clock,
-							disabled: busy,
-							'aria-label': t('scheduleTitle'),
+							disabled: controlsDisabled,
+							'aria-label': t('scheduleTitle', vocabulary),
 							onChange: (event) => setClock(event.target.value),
 						}),
 						h('button', {
 							key: 'set',
 							type: 'button',
 							className: 'dshsd-btn',
-							disabled: busy || !/^\d{2}:\d{2}$/.test(clock),
-							onClick: () => { void send('schedule', { at: clock }) },
+							disabled: controlsDisabled || !/^\d{2}:\d{2}$/.test(clock),
+							onClick: () => { void send('schedule', { action, at: clock }) },
 						}, t('scheduleButton')),
 					]),
 				]))
@@ -455,14 +535,14 @@ window.__ModuleLoader__.load({
 					key: `m${minutes}`,
 					type: 'button',
 					className: 'dshsd-btn',
-					disabled: busy,
-					onClick: () => { void send('schedule', { inSeconds: minutes * 60 }) },
+					disabled: controlsDisabled,
+					onClick: () => { void send('schedule', { action, inSeconds: minutes * 60 }) },
 				}, t(minutes === 30 ? 'delay30' : minutes === 60 ? 'delay60' : 'delay120')))
 
 				children.push(h('div', { className: 'dshsd-row', key: 'delay' }, [
 					h('div', { className: 'dshsd-col', key: 'text' }, [
-						h('div', { className: 'dshsd-title', key: 'title' }, t('delayTitle')),
-						h('div', { className: 'dshsd-desc', key: 'desc' }, t('delayDesc', { grace })),
+						h('div', { className: 'dshsd-title', key: 'title' }, t('delayTitle', vocabulary)),
+						h('div', { className: 'dshsd-desc', key: 'desc' }, t('delayDesc', vocabulary)),
 					]),
 					h('div', { className: 'dshsd-actions', key: 'actions' }, quickActions),
 				]))
@@ -471,14 +551,14 @@ window.__ModuleLoader__.load({
 				// host that does not report it still gets the neutral wording.
 				const running = Number(state.runningAgents)
 				const taskEndNote = Number.isFinite(running)
-					? (running > 0 ? t('taskEndRunning', { count: running }) : t('taskEndIdle'))
+					? (running > 0 ? t('taskEndRunning', { ...vocabulary, count: running }) : t('taskEndIdle'))
 					: t('taskEndWaiting')
 				children.push(h(SwitchRow, {
 					key: 'taskend',
-					title: t('taskEndTitle'),
-					description: state.taskEndEnabled ? `${t('taskEndDesc')} ${taskEndNote}` : t('taskEndDesc'),
+					title: t('taskEndTitle', vocabulary),
+					description: state.taskEndEnabled ? `${t('taskEndDesc', vocabulary)} ${taskEndNote}` : t('taskEndDesc', vocabulary),
 					checked: state.taskEndEnabled,
-					disabled: busy,
+					disabled: controlsDisabled,
 					onChange: (next) => { void send('setTaskEnd', { enabled: next }) },
 				}))
 
@@ -486,9 +566,9 @@ window.__ModuleLoader__.load({
 				children.push(h(SwitchRow, {
 					key: 'dryrun',
 					title: t('dryRunTitle'),
-					description: t('dryRunDesc'),
+					description: t('dryRunDesc', vocabulary),
 					checked: state.dryRun,
-					disabled: busy,
+					disabled: controlsDisabled,
 					onChange: (next) => { void send('setDryRun', { enabled: next }) },
 				}))
 
@@ -497,26 +577,14 @@ window.__ModuleLoader__.load({
 					h('div', { className: 'dshsd-col', key: 'text' }, [
 						h('div', { className: 'dshsd-title', key: 'title' }, t('commandTitle')),
 						h('div', { className: 'dshsd-code', key: 'start' }, state.startCommandLine),
-						h('div', { className: 'dshsd-code', key: 'cancel' }, `${t('commandCancel')}: ${state.cancelCommandLine}`),
+						action === 'logout'
+							? null
+							: h('div', { className: 'dshsd-code', key: 'cancel' }, `${t('commandCancel')}: ${state.cancelCommandLine ?? t('commandUnavailable')}`),
 					]),
-					busy ? h('div', { className: 'dshsd-muted', key: 'busy' }, t('busy')) : null,
+					controlsDisabled ? h('div', { className: 'dshsd-muted', key: 'busy' }, t('busy')) : null,
 				]))
 
 				return h('div', { className: 'dshsd-root' }, children)
-			}
-		}
-
-		/**
-		 * Build the Settings page: the shared controls, nothing else. The Settings
-		 * shell already draws the page title, so no heading is added here.
-		 * @param ctx - the client plugin context.
-		 * @param t - the locale-bound translate function.
-		 * @returns the React component registered into `settings.section`.
-		 */
-		function makeSection(ctx, t) {
-			const Controls = makeControls(ctx, t)
-			return function ShutdownSection() {
-				return h(Controls)
 			}
 		}
 
@@ -532,8 +600,7 @@ window.__ModuleLoader__.load({
 		function makePage(ctx, t) {
 			const Controls = makeControls(ctx, t)
 			return function ShutdownPage() {
-				// The heading follows the active locale without a remount, the same
-				// way the Settings page does.
+				// The heading follows the active locale without a remount.
 				const [, setLocaleRevision] = React.useState(0)
 				React.useEffect(() => ctx.locale.subscribe(() => setLocaleRevision((value) => value + 1)), [ctx])
 				return h('section', { className: 'dshsd-page', 'aria-label': t('nav') }, [
@@ -615,12 +682,6 @@ window.__ModuleLoader__.load({
 				ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'dsh-shutdown-scheduler: zh dictionary')
 				ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'dsh-shutdown-scheduler: en dictionary')
 				const t = ctx.locale.bind(NS)
-				ctx.slots.inject('settings.section', () => ctx.slots.register({
-					name: 'settings.section',
-					id: SECTION_ID,
-					order: 90,
-					label: () => t('nav'),
-				}, makeSection(ctx, t)))
 				// The standalone page: `main` keys the centre column, `sidebar.panellist`
 				// draws the row that selects it. One id ties the two registrations
 				// together; a missing main key would make the row throw on click.
@@ -634,7 +695,7 @@ window.__ModuleLoader__.load({
 					id: PANEL_ID,
 					order: 20,
 					locale: NS,
-					label: () => t('nav'),
+					label: () => t('sidebarLabel'),
 				}, ShutdownPanelIcon))
 			},
 		}

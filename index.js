@@ -1,20 +1,21 @@
 /**
  * Host half of `dsh-shutdown-scheduler`.
  *
- * Adds a cancellable, delayed system-shutdown scheduler to the Harness host
- * process:
+ * Adds a scheduler for system shutdown, restart, and user logout to the
+ * Harness host process:
  *
- *  - `arm`      issues the shutdown command with a grace delay (default 180 s),
- *               so the machine powers off three minutes after the command is
- *               received unless the user cancels.
- *  - `schedule` arms that command at a wall-clock time or after a delay.
- *  - `taskEnd`  arms it once the next agent turn has actually finished.
- *  - `cancel`   rescinds the OS-level countdown through the platform's abort
- *               verb before the deadline.
+ *  - `arm`      starts the selected action with a grace delay (default 180 s):
+ *               shutdown and restart issue their OS command now; logout keeps
+ *               a plugin-owned countdown and issues its command at the deadline.
+ *  - `schedule` starts that action at a wall-clock time or after a delay.
+ *  - `taskEnd`  starts it once the next agent turn has actually finished.
+ *  - `cancel`   rescinds an OS countdown before the deadline, or clears a
+ *               logout timer before it fires.
  *
- * The OS owns the countdown once the command is issued: `shutdown /s /t 180`
- * on Windows and `shutdown -h +N` elsewhere. This host half keeps the mirror
- * state the Client renders; it never depends on being alive at the deadline.
+ * The OS owns the shutdown/restart countdown once its command is issued:
+ * `shutdown /s /t 180` on Windows, `shutdown -h +N` elsewhere. The plugin owns
+ * the logout countdown, so leaving the Host cancels it. This host half keeps
+ * the mirror state the Client renders.
  *
  * The Client half talks to this file over one fenced HTTP route, because an
  * installed bundle's browser half has no package-private RPC bridge.
@@ -192,7 +193,7 @@ export function apply(ctx, config) {
 	const cfg = resolveConfig(config)
 	const grace = cfg.graceSeconds
 
-	/** Mirror state the Client renders; the OS owns the real countdown. */
+	/** Mirror state the Client renders; the OS or plugin owns the real countdown. */
 	const state = {
 		action: 'shutdown',
 		phase: 'idle',

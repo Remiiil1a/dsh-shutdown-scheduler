@@ -172,8 +172,11 @@ test('only the sidebar row and main page are registered; dictionaries match', ()
   const harness = makeHarness({ locale: 'zh' })
   const zh = harness.dictionaries.zh
   const en = harness.dictionaries.en
+  for (const locale of ['zh', 'en']) {
+    assert.equal(harness.dictionaries[locale].nav, harness.dictionaries[locale].sidebarLabel)
+  }
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
-  assert.equal(harness.row.options.label(), '关机')
+  assert.equal(harness.row.options.label(), '电源与会话')
   const page = harness.render(BASE)
   assert.ok(page.text.includes('电源与会话'))
   assert.ok(page.text.includes('关机'))
@@ -299,5 +302,78 @@ test('localized dictionaries use identical placeholders', () => {
     const z = [...String(zh[key]).matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort()
     const e = [...String(en[key]).matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort()
     assert.deepEqual(z, e, `placeholders for ${key}`)
+  }
+})
+
+test('operation status uses the same copy structure for every action', () => {
+  for (const locale of ['zh', 'en']) {
+    const harness = makeHarness({ locale })
+    const copy = harness.dictionaries[locale]
+    const warningMarker = locale === 'zh' ? '倒计时由本插件维护' : 'owns the logout countdown'
+    const collectText = (node) => {
+      if (node === null || node === undefined || typeof node === 'boolean') return []
+      if (Array.isArray(node)) return node.flatMap(collectText)
+      if (typeof node === 'string' || typeof node === 'number') return [String(node)]
+      return collectText(node.props?.children)
+    }
+    const banner = (tree) => tree.nodes.find((node) => String(node.props.className).split(' ').includes('dshsd-banner'))
+    const bannerText = (tree) => collectText(banner(tree))
+
+    const noteTree = harness.render({ ...BASE, lastEvent: 'action-changed' })
+    for (const card of noteTree.nodes.filter((node) => node.props['aria-pressed'] !== undefined)) {
+      const name = card.props['aria-label']
+      const target = ['shutdown', 'restart', 'logout'].find((id) => name === copy['action' + id.charAt(0).toUpperCase() + id.slice(1)])
+      assert.ok(target, `${locale} action card has a label`)
+      const note = noteTree.nodes.find((node) => node.props.id === card.props['aria-describedby'])
+      assert.equal(note?.type, 'span', `${target} card references its note`)
+      const noteCopy = collectText(note).join(' ')
+      assert.equal(noteCopy, copy['action' + target.charAt(0).toUpperCase() + target.slice(1) + 'Desc'])
+      assert.equal(noteCopy.includes(warningMarker), target === 'logout', `${locale}/${target} warning is in its note only`)
+    }
+
+    for (const action of ['shutdown', 'restart', 'logout']) {
+      const label = copy['action' + action.charAt(0).toUpperCase() + action.slice(1)]
+      const idle = harness.render({ ...BASE, action, lastEvent: 'action-changed' })
+      const idleBanner = bannerText(idle)
+      for (const line of [
+        copy.statusTitle,
+        `当前操作：${label}`,
+      ]) {
+        if (locale === 'zh') assert.ok(idleBanner.includes(line), `${action} idle includes ${line}`)
+      }
+      assert.ok(idleBanner.includes(locale === 'zh'
+        ? copy.statusIdle.replace('{action}', label)
+        : copy.statusIdle), `${action} shows the shared idle status`)
+      assert.ok(idleBanner.includes(locale === 'zh'
+        ? copy.lastEventActionChanged
+        : copy.lastEventActionChanged), `${action} shows the same action-changed note`)
+      assert.equal(idleBanner.some((line) => line.includes(warningMarker)), false, `${action} has no logout timer copy in the status banner`)
+      assert.equal(idleBanner.some((line) => line.includes(locale === 'zh' ? '尚未安排' : 'nothing has been scheduled')), true)
+
+      const armed = harness.render({ ...BASE, action, phase: 'countdown', source: 'manual', remainingMs: 120000, lastEvent: 'armed' })
+      assert.ok(banner(armed) !== undefined, `${locale}/${action} has a status banner while counting down`)
+      const expectedTitle = copy.statusCountdown.replace('{action}', label)
+      const expectedHint = copy.countdownHint.replace('{action}', label)
+      const armedBanner = bannerText(armed)
+      for (const line of [expectedTitle, expectedHint, copy.sourceManual, copy.lastEventArmed.replace('{action}', label)]) {
+        assert.ok(armedBanner.includes(line), `${locale}/${action} countdown includes ${line}`)
+      }
+      const states = [
+        { phase: 'idle', tree: idle },
+        { phase: 'countdown', tree: armed },
+        { phase: 'countdown', tree: harness.render({ ...BASE, action, phase: 'countdown', source: 'schedule', remainingMs: 120000, lastEvent: 'armed' }) },
+        { phase: 'scheduled', tree: harness.render({ ...BASE, action, phase: 'scheduled', scheduleSource: 'delay', scheduledInMs: 120000, lastEvent: 'scheduled' }) },
+        { phase: 'executing', tree: harness.render({ ...BASE, action, phase: 'executing', lastEvent: null }) },
+      ]
+      for (const { phase, tree } of states) {
+        const body = bannerText(tree)
+        const title = phase === 'countdown'
+          ? copy.statusCountdown.replace('{action}', label)
+          : copy.statusTitle
+        assert.ok(body.includes(title), `${locale}/${action} ${phase} banner title: expected ${JSON.stringify(title)}, got ${JSON.stringify(body)}`)
+        assert.ok(body.includes(copy.bannerAction.replace('{action}', label)), `${locale}/${action} banner names the current action`)
+        assert.equal(body.some((line) => line.includes(warningMarker)), false, `${locale}/${action} status banner never mixes in the logout-only caveat`)
+      }
+    }
   }
 })

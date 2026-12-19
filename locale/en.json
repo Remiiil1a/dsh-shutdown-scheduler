@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Power & sessions",
-    "description": "One sidebar page for shutdown, restart, and logout: run on a countdown, after a delay, at a set time, or when the task ends, with a simulation option."
+    "description": "One sidebar page for scheduling shutdown, restart, or logout: run on a countdown, after a delay, at a set time, or when the task ends, with a dry-run option. Not tested on real macOS or Linux machines."
   }
 }

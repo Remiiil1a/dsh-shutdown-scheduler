@@ -1,9 +1,9 @@
 {
   "name": "dsh-shutdown-scheduler",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
-  "description": "Schedule a cancellation window for shutdown, restart, or logout from one sidebar page: immediate or delayed, at a wall-clock time, or after the task ends.",
+  "description": "A DeepSeek Harness sidebar page for scheduling shutdown, restart, or logout: start a countdown now, after a delay, at a set time, or when the task ends, with a dry-run option. Not tested on real macOS or Linux machines.",
   "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",

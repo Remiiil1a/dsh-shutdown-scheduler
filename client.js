@@ -36,7 +36,7 @@ window.__ModuleLoader__.load({
 
 		const ZH = {
 			nav: '电源与会话',
-			sidebarLabel: '关机',
+			sidebarLabel: '电源与会话',
 			pageIntro: '选择关机、重启或注销登录，立即倒计时、延时或定时执行；倒计时结束前可取消。',
 			actionTitle: '执行操作',
 			actionDesc: '选定后，下面的立即、延时、定时和任务结束触发都作用于该操作。',
@@ -45,7 +45,7 @@ window.__ModuleLoader__.load({
 			actionRestart: '重启',
 			actionRestartDesc: '给系统下达重启命令，经过延时后重新启动计算机。',
 			actionLogout: '注销登录',
-			actionLogoutDesc: '结束当前用户的会话，不关闭计算机电源。',
+			actionLogoutDesc: '结束当前用户的会话，不关闭计算机电源。倒计时由本插件维护，Harness 主机退出会取消计时。',
 			bannerAction: '当前操作：{action}',
 			loading: '正在读取操作状态…',
 			unreachable: '无法连接 Harness 主机：{message}',
@@ -57,16 +57,13 @@ window.__ModuleLoader__.load({
 			statusCountdown: '{action}倒计时',
 			statusExecuting: '正在执行{action}…',
 			countdownHint: '时间到后自动执行{action}，无需确认。',
-			logoutCountdownHint: '倒计时由本插件维护；到点后自动执行注销。若 Harness 主机退出，计时会取消。',
 			whenIn: '{duration}后',
 			whenToday: '今天',
 			whenTomorrow: '明天',
 			sourceManual: '手动触发',
 			sourceSchedule: '定时触发',
 			sourceTaskEnd: '任务结束触发',
-			lastEventArmedShutdown: '关机命令已下达',
-			lastEventArmedRestart: '重启命令已下达',
-			lastEventArmedLogout: '注销倒计时已开始，到点后执行注销',
+			lastEventArmed: '{action}倒计时已开始',
 			lastEventScheduled: '已设定{action}',
 			lastEventCancelled: '已取消{action}',
 			lastEventRescheduled: '已重新设定{action}',
@@ -106,7 +103,7 @@ window.__ModuleLoader__.load({
 
 		const EN = {
 			nav: 'Power & sessions',
-			sidebarLabel: 'Shutdown',
+			sidebarLabel: 'Power & sessions',
 			pageIntro: 'Choose shut down, restart, or log out, then start a countdown, delay, or schedule. Cancel before the countdown ends.',
 			actionTitle: 'Action',
 			actionDesc: 'The immediate, delayed, scheduled, and task-end triggers below all use this action.',
@@ -115,7 +112,7 @@ window.__ModuleLoader__.load({
 			actionRestart: 'Restart',
 			actionRestartDesc: 'Ask the OS to restart the computer after the grace delay.',
 			actionLogout: 'Log out',
-			actionLogoutDesc: 'End the current user session without shutting down the computer.',
+			actionLogoutDesc: 'End the current user session without shutting down the computer. This plugin owns the logout countdown; leaving the Harness host cancels the timer.',
 			bannerAction: 'Current action: {action}',
 			loading: 'Reading action status…',
 			unreachable: 'Cannot reach the Harness host: {message}',
@@ -127,16 +124,13 @@ window.__ModuleLoader__.load({
 			statusCountdown: '{action} countdown',
 			statusExecuting: 'Executing {action}…',
 			countdownHint: 'When it ends, {action} runs automatically without another confirmation.',
-			logoutCountdownHint: 'This plugin keeps the countdown; logout runs at the deadline. Leaving the Harness host cancels the timer.',
 			whenIn: 'in {duration}',
 			whenToday: 'today',
 			whenTomorrow: 'tomorrow',
 			sourceManual: 'started by hand',
 			sourceSchedule: 'scheduled time reached',
 			sourceTaskEnd: 'task finished',
-			lastEventArmedShutdown: 'Shutdown command issued',
-			lastEventArmedRestart: 'Restart command issued',
-			lastEventArmedLogout: 'Logout countdown started; logout runs when the plugin timer ends',
+			lastEventArmed: '{action} countdown started',
 			lastEventScheduled: '{action} set',
 			lastEventCancelled: '{action} cancelled',
 			lastEventRescheduled: '{action} replaced',
@@ -269,6 +263,7 @@ window.__ModuleLoader__.load({
 		 * @returns the locale key, or undefined.
 		 */
 		const EVENT_KEYS = {
+			armed: 'lastEventArmed',
 			scheduled: 'lastEventScheduled',
 			cancelled: 'lastEventCancelled',
 			rescheduled: 'lastEventRescheduled',
@@ -400,6 +395,7 @@ window.__ModuleLoader__.load({
 					type: 'button',
 					'aria-pressed': action === id ? 'true' : 'false',
 					'aria-label': t(actionKey('action', id)),
+					'aria-describedby': `dshsd-action-note-${id}`,
 					className: 'dshsd-choice',
 					// The host also allows a switch before a schedule or a countdown
 					// reaches its trigger. Disable during execution where it is refused.
@@ -407,7 +403,7 @@ window.__ModuleLoader__.load({
 					onClick: () => { if (id !== action) void send('setAction', { action: id }) },
 				}, [
 					h('span', { className: 'dshsd-choice-label', key: 'label' }, t(actionKey('action', id))),
-					h('span', { className: 'dshsd-choice-note', key: 'note' }, t(actionKey('action', id) + 'Desc')),
+					h('span', { className: 'dshsd-choice-note', id: `dshsd-action-note-${id}`, key: 'note' }, t(actionKey('action', id) + 'Desc')),
 				]))
 				children.push(h('div', { className: 'dshsd-row', key: 'actions' }, [
 					h('div', { className: 'dshsd-col', key: 'text' }, [
@@ -422,10 +418,10 @@ window.__ModuleLoader__.load({
 				if (counting) {
 					bannerBody = [
 						h('div', { className: urgent ? 'dshsd-count dshsd-count-urgent' : 'dshsd-count', key: 'count' }, formatCountdown(remaining)),
-						h('div', { className: 'dshsd-banner-body', key: 'hint' }, action === 'logout' ? t('logoutCountdownHint') : t('countdownHint', vocabulary)),
-						...(action === 'logout' ? [] : [h('div', { className: 'dshsd-muted', key: 'src' }, state.source === 'task-end'
+						h('div', { className: 'dshsd-banner-body', key: 'hint' }, t('countdownHint', vocabulary)),
+						h('div', { className: 'dshsd-muted', key: 'src' }, state.source === 'task-end'
 							? t('sourceTaskEnd')
-							: state.source === 'schedule' ? t('sourceSchedule') : t('sourceManual'))]),
+							: state.source === 'schedule' ? t('sourceSchedule') : t('sourceManual')),
 					]
 				} else if (executing) {
 					bannerBody = [h('div', { className: 'dshsd-banner-body', key: 'body' }, t('statusExecuting', vocabulary))]
@@ -440,17 +436,14 @@ window.__ModuleLoader__.load({
 						h('div', { className: 'dshsd-muted', key: 'at' }, t('whenIn', { duration: formatDuration(state.scheduledInMs, zh) })),
 					]
 				} else {
-					const idleCopy = action === 'logout' ? t('logoutCountdownHint') : t('statusIdle')
-					bannerBody = [h('div', { className: 'dshsd-banner-body', key: 'body' }, idleCopy)]
+					bannerBody = [h('div', { className: 'dshsd-banner-body', key: 'body' }, t('statusIdle'))]
 				}
 				if (state.lastError !== null && state.lastError !== undefined) {
 					bannerBody.push(h('div', { className: 'dshsd-error', key: 'error' }, t('lastError', { message: state.lastError })))
 				}
 
 				const eventKey = EVENT_KEYS[state.lastEvent]
-				const armedKey = 'lastEventArmed' + action.charAt(0).toUpperCase() + action.slice(1)
-				const eventCopy = state.lastEvent === 'armed' ? t(armedKey, vocabulary)
-					: eventKey === undefined ? undefined : t(eventKey, vocabulary)
+				const eventCopy = eventKey === undefined ? undefined : t(eventKey, vocabulary)
 				const statusRows = [
 					h('div', {
 						key: 'banner',
